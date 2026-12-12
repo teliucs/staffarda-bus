@@ -713,6 +713,73 @@
     --section-title: #5cd9ff;
   }
 
+  /* Fermate aggiunte da te dalla mappa: arancio */
+  .section.mine {
+    --section-rgb: 255,159,67;
+    --section-title: #ffb066;
+  }
+
+  .stop-actions {
+    display: flex;
+    gap: 6px;
+    margin-left: auto;
+  }
+
+  .stop-action {
+    width: 30px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--muted);
+    font-size: 0.85rem;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .stop-action:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+
+  .stop-name-input,
+  .add-stop-name {
+    width: 100%;
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-sm);
+    background: var(--display);
+    color: var(--text);
+    font: inherit;
+    font-weight: 700;
+  }
+
+  .add-stop {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .add-stop-name {
+    flex: 1;
+    border-color: var(--border);
+    font-weight: 400;
+  }
+
+  .add-stop-btn {
+    flex: 0 0 auto;
+    padding: 6px 12px;
+    border: 1px solid rgb(255,159,67);
+    border-radius: var(--radius-sm);
+    background: rgba(255,159,67,0.15);
+    color: var(--text);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
   /* Vista Mappa: tutte le fermate GTT, la card della fermata scelta sotto la mappa */
   .stops-map-wrap {
     position: relative;
@@ -999,7 +1066,7 @@
       <div id="mapStop" class="grid map-stop"></div>
 
       <div class="hint">
-        Tocca una fermata per vedere i prossimi passaggi. Le tue fermate hanno il colore della loro sezione.<br>
+        Tocca una fermata per vedere i prossimi passaggi. Le tue fermate hanno il colore della loro sezione, quelle aggiunte da te sono arancioni.<br>
         Fermate: <a href="https://www.gtt.to.it" target="_blank" rel="noopener">GTT S.p.A. – Gruppo Torinese Trasporti</a>
       </div>
     </section>
@@ -1110,23 +1177,62 @@
         sources: stop.sources || [{ code: stop.code, show: stop.show }],
       })),
     }));
-    const allStops = sections.flatMap(section => section.stops);
 
-    // Le mie paline, per riconoscerle sulla mappa: codice -> { color, names }
-    const SECTION_RGB = { andata: '143,150,255', ritorno: '255,106,213', misc: '57,208,255' };
+    // Fermate aggiunte dalla mappa: restano solo su questo dispositivo (localStorage),
+    // ognuno ha le sue. [{ code, name, address }]
+    const USER_STOPS_KEY = 'staffarda-bus:my-stops';
+    const USER_SECTION_ID = 'mine';
+    let userStops = loadUserStops();
+
+    function loadUserStops() {
+      try {
+        const list = JSON.parse(localStorage.getItem(USER_STOPS_KEY));
+        return Array.isArray(list) ? list.filter(item => item && item.code && item.name) : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function userSection() {
+      return {
+        id: USER_SECTION_ID,
+        label: 'Aggiunte da te',
+        stops: userStops.map(item => ({
+          name: item.name,
+          key: `user:${item.code}`,
+          user: true,
+          address: item.address,
+          sources: [{ code: item.code, show: null }],
+        })),
+      };
+    }
+
+    if (userStops.length) sections.push(userSection());
+    const allStops = [];
+    const allCodes = [];
+
+    // Le mie paline, per riconoscerle sulla mappa: codice -> { color, names, user }
+    const SECTION_RGB = { andata: '143,150,255', ritorno: '255,106,213', misc: '57,208,255', [USER_SECTION_ID]: '255,159,67' };
     const myStopCodes = new Map();
-    for (const section of sections) {
-      for (const stop of section.stops) {
-        for (const src of stop.sources) {
-          if (!myStopCodes.has(src.code)) {
-            myStopCodes.set(src.code, { color: `rgb(${SECTION_RGB[section.id] || '143,150,255'})`, names: [] });
+
+    // Da richiamare quando cambiano le fermate aggiunte
+    function rebuildStopLists() {
+      allStops.splice(0, allStops.length, ...sections.flatMap(section => section.stops));
+      allCodes.splice(0, allCodes.length, ...new Set(allStops.flatMap(stop => stop.sources.map(src => src.code))));
+      myStopCodes.clear();
+      for (const section of sections) {
+        for (const stop of section.stops) {
+          for (const src of stop.sources) {
+            if (!myStopCodes.has(src.code)) {
+              myStopCodes.set(src.code, { color: `rgb(${SECTION_RGB[section.id] || '143,150,255'})`, names: [], user: Boolean(stop.user) });
+            }
+            const mine = myStopCodes.get(src.code);
+            if (!mine.names.includes(stop.name)) mine.names.push(stop.name);
           }
-          const mine = myStopCodes.get(src.code);
-          if (!mine.names.includes(stop.name)) mine.names.push(stop.name);
         }
       }
     }
-    const allCodes = [...new Set(allStops.flatMap(stop => stop.sources.map(src => src.code)))];
+    rebuildStopLists();
 
     const sectionsEl = document.getElementById('sections');
     const toast = document.getElementById('toast');
@@ -1414,11 +1520,14 @@
           ? externalLink('stop-code-link', stopUrl(src.code), label)
           : label);
       });
+      if (stop.address) codesEl.append(` · ${stop.address}`);
       main.append(codesEl);
 
       const gttLink = externalLink('gtt-link', stopUrl(stop.sources[0].code), 'GTT ↗');
       gttLink.setAttribute('aria-label', `${stop.name} sul sito GTT`);
-      head.append(main, gttLink);
+      head.append(main);
+      if (stop.user) head.append(buildUserStopActions(stop, main));
+      head.append(gttLink);
 
       // Gli orari stanno sotto l'intestazione e usano tutta la larghezza della card
       const live = el('div');
@@ -1427,6 +1536,71 @@
 
       card.append(head, live);
       return card;
+    }
+
+    // Fermate aggiunte da te: si possono rinominare (✎) o togliere (✕)
+    function buildUserStopActions(stop, main) {
+      const code = stop.sources[0].code;
+      const actions = el('div', 'stop-actions');
+      const renameBtn = el('button', 'stop-action', '✎');
+      renameBtn.type = 'button';
+      renameBtn.setAttribute('aria-label', `Rinomina ${stop.name}`);
+      renameBtn.addEventListener('click', () => {
+        const title = main.querySelector('.stop-name');
+        const input = el('input', 'stop-name-input');
+        input.value = stop.name;
+        input.maxLength = 40;
+        input.setAttribute('aria-label', 'Nome della fermata');
+        let done = false;
+        const finish = save => {
+          if (done) return;
+          done = true;
+          const name = input.value.trim();
+          if (save && name && name !== stop.name) {
+            setUserStops(userStops.map(item => (item.code === code ? { ...item, name } : item)));
+            showToast('Nome salvato');
+          } else {
+            input.replaceWith(title);
+          }
+        };
+        input.addEventListener('keydown', event => {
+          if (event.key === 'Enter') finish(true);
+          if (event.key === 'Escape') finish(false);
+        });
+        input.addEventListener('blur', () => finish(true));
+        title.replaceWith(input);
+        input.focus();
+        input.select();
+      });
+
+      const removeBtn = el('button', 'stop-action', '✕');
+      removeBtn.type = 'button';
+      removeBtn.setAttribute('aria-label', `Togli ${stop.name} dai tuoi orari`);
+      removeBtn.addEventListener('click', () => {
+        setUserStops(userStops.filter(item => item.code !== code));
+        showToast('Fermata tolta');
+      });
+
+      actions.append(renameBtn, removeBtn);
+      return actions;
+    }
+
+    // Salva le fermate aggiunte e ridisegna Orari (e la mappa, se aperta)
+    function setUserStops(list) {
+      userStops = list;
+      try {
+        localStorage.setItem(USER_STOPS_KEY, JSON.stringify(userStops));
+      } catch (e) {}
+      const index = sections.findIndex(section => section.id === USER_SECTION_ID);
+      if (index >= 0) sections.splice(index, 1);
+      if (userStops.length) sections.push(userSection());
+      rebuildStopLists();
+      sectionsEl.replaceChildren();
+      buildSections();
+      const worker = createWorkerClient();
+      allStops.filter(stop => !stopState.has(stop)).forEach(stop => loadStop(stop, worker));
+      if (stopsMap) drawMapStops();
+      if (selectedStop) mapStopEl.replaceChildren(buildMapStopCard(selectedStop));
     }
 
     function buildSections() {
@@ -1462,7 +1636,7 @@
       const stops = {};
       for (const stop of allStops) {
         const state = stopState.get(stop);
-        if (state?.status === 'ready') stops[stop.name] = state.rows;
+        if (state?.status === 'ready') stops[stop.key || stop.name] = state.rows;
       }
       dataSavedAt = Date.now();
       try {
@@ -1479,7 +1653,7 @@
       }
       if (!data || Date.now() - data.savedAt > DATA_CACHE_MAX_AGE_MS) return;
       for (const stop of allStops) {
-        const rows = data.stops?.[stop.name];
+        const rows = data.stops?.[stop.key || stop.name];
         if (rows) stopState.set(stop, { status: 'ready', rows });
       }
       lineAlerts = data.alerts || {};
@@ -1516,7 +1690,7 @@
 
     // Linee da controllare: tutte quelle mostrate nelle card, una volta sola
     const allLines = [...new Map(allStops
-      .flatMap(stop => stop.sources.flatMap(src => src.show))
+      .flatMap(stop => stop.sources.flatMap(src => src.show || []))
       .map(label => [normalizeLine(label), { key: normalizeLine(label), label }])).values()];
 
     // Deviata = GTT pubblica il tratto deviato oppure un avviso della linea dice "deviata"
@@ -1869,7 +2043,8 @@
       main.append(el('span', 'stop-code', `Fermata ${stop.sources[0].code}${address}`));
       const youPos = youMarker?.getLatLng();
       if (youPos) main.append(el('span', 'stop-code', walkLabel(distanceM(youPos.lat, youPos.lng, stop.lat, stop.lon))));
-      const mine = myStopCodes.get(stop.sources[0].code);
+      const code = stop.sources[0].code;
+      const mine = myStopCodes.get(code);
       if (mine) main.append(el('span', 'stop-code', `Nei tuoi orari: ${mine.names.join(', ')}`));
 
       const gttLink = externalLink('gtt-link', stopUrl(stop.sources[0].code), 'GTT ↗');
@@ -1881,7 +2056,28 @@
       renderLive(stop, Date.now());
 
       card.append(head, live);
+      if (!mine) card.append(buildAddStopForm(stop));
       return card;
+    }
+
+    // "Aggiungi ai miei orari", con il nome che si preferisce (proposto quello GTT)
+    function buildAddStopForm(stop) {
+      const form = el('form', 'add-stop');
+      const input = el('input', 'add-stop-name');
+      input.value = stop.name;
+      input.maxLength = 40;
+      input.setAttribute('aria-label', 'Nome con cui salvarla');
+      const button = el('button', 'add-stop-btn', '＋ Aggiungi ai miei');
+      button.type = 'submit';
+      form.append(input, button);
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        const name = input.value.trim() || stop.name;
+        const code = stop.sources[0].code;
+        setUserStops([...userStops.filter(item => item.code !== code), { code, name, address: stop.address || '' }]);
+        showToast(`${name} aggiunta in Orari`);
+      });
+      return form;
     }
 
     async function refreshSelectedStop() {

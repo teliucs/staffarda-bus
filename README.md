@@ -9,6 +9,9 @@ The project was built to quickly check the next buses for the stops I actually u
 * Live upcoming bus arrivals, with a green dot on real-time (GPS) times
 * Auto-refresh every ~45 seconds and when you come back to the app
 * **Mappa**: all GTT stops on a map around you; tap one to see its live arrivals, all lines
+* Stop search on the map (number, name or street) and your stops highlighted in their section color
+* **Aggiunte da te**: save any stop from the map with the name you like; it's stored only on that device (rename ✎, remove ✕)
+* Home screen shortcuts (long-press the icon) for Mappa and Orari
 * Deviations view (opened from the yellow `!` next to a line): full GTT notices, skipped stops and a map of the stretch not served
 * Stops grouped into collapsible sections (Andata, Ritorno, Misc)
 * Installable PWA: works offline and shows the last downloaded times
