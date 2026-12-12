@@ -1155,7 +1155,7 @@
       <div id="mapStop" class="grid map-stop"></div>
 
       <div class="hint">
-        Tocca una fermata per vedere i prossimi passaggi. Le tue fermate hanno il colore della loro sezione, quelle in Preferite sono arancioni.<br>
+        Tocca una fermata per vedere i prossimi passaggi. Verde: fermate GTT · Arancione: le tue fermate · Blu: tu.<br>
         Fermate: <a href="https://www.gtt.to.it" target="_blank" rel="noopener">GTT S.p.A. – Gruppo Torinese Trasporti</a>
       </div>
     </section>
@@ -1198,7 +1198,9 @@
     // Mappa: sotto questo zoom le fermate sarebbero troppe e non si disegnano
     const MAP_MIN_STOP_ZOOM = 15;
     const MAP_START = { center: [45.0703, 7.6869], zoom: 15 }; // Torino centro
+    // Mappa: verde = fermate GTT, arancione = fermate salvate (in qualsiasi sezione), blu = tu
     const STOP_COLOR = '#3ddc97';
+    const SAVED_STOP_COLOR = '#ff9f43';
     // Mappa scura CARTO Dark Matter. La chiave è pubblica per natura (sta nella pagina):
     // su carto.com è limitata al sito teliucs.github.io. Piano gratuito: 5 milioni di tile al mese.
     const CARTO_KEY = 'cb1_5p7t_1_05c41792daeeddfb97873fdd';
@@ -1317,8 +1319,7 @@
     const allStops = [];
     const allCodes = [];
 
-    // Le mie paline, per riconoscerle sulla mappa: codice -> { color, names, user }
-    const SECTION_RGB = { andata: '143,150,255', ritorno: '255,106,213', misc: '57,208,255', [USER_SECTION_ID]: '255,159,67' };
+    // Le mie paline, per riconoscerle sulla mappa: codice -> { names, user }
     const myStopCodes = new Map();
 
     // Da richiamare quando cambiano le fermate aggiunte
@@ -1330,7 +1331,7 @@
         for (const stop of section.stops) {
           for (const src of stop.sources) {
             if (!myStopCodes.has(src.code)) {
-              myStopCodes.set(src.code, { color: `rgb(${SECTION_RGB[section.id] || '143,150,255'})`, names: [], user: Boolean(stop.user) });
+              myStopCodes.set(src.code, { names: [], user: Boolean(stop.user) });
             }
             const mine = myStopCodes.get(src.code);
             if (!mine.names.includes(stop.name)) mine.names.push(stop.name);
@@ -2211,10 +2212,11 @@
         const selected = selectedStop?.sources[0].code === code;
         const mine = myStopCodes.get(code);
         L.circleMarker([lat, lon], {
+          // La fermata toccata resta del suo colore, solo più grande e con il bordo bianco
           radius: selected ? 11 : mine ? 9 : 8,
           color: selected ? '#ffffff' : '#0a0b1e',
           weight: selected ? 3 : 2,
-          fillColor: selected ? '#ffe14d' : mine ? mine.color : STOP_COLOR,
+          fillColor: mine ? SAVED_STOP_COLOR : STOP_COLOR,
           fillOpacity: 1,
         })
           .bindTooltip(`${name} · ${code}${mine ? ` · ${mine.names.join(', ')}` : ''}`, { direction: 'top', offset: [0, -8] })
