@@ -743,6 +743,20 @@
     color: var(--text);
   }
 
+  /* Menu "sposta in": piccolo come i pulsanti accanto */
+  .stop-move {
+    max-width: 92px;
+    height: 26px;
+    padding: 0 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.75rem;
+    cursor: pointer;
+  }
+
   .stop-name-input,
   .add-stop-name {
     width: 100%;
@@ -1066,7 +1080,7 @@
       <div id="mapStop" class="grid map-stop"></div>
 
       <div class="hint">
-        Tocca una fermata per vedere i prossimi passaggi. Le tue fermate hanno il colore della loro sezione, quelle aggiunte da te sono arancioni.<br>
+        Tocca una fermata per vedere i prossimi passaggi. Le tue fermate hanno il colore della loro sezione, quelle in Preferite sono arancioni.<br>
         Fermate: <a href="https://www.gtt.to.it" target="_blank" rel="noopener">GTT S.p.A. – Gruppo Torinese Trasporti</a>
       </div>
     </section>
@@ -1170,7 +1184,7 @@
     ];
 
     // Forma unica: ogni fermata diventa { name, sources: [{ code, show }] }
-    const sections = config.map(section => ({
+    const baseSections = config.map(section => ({
       ...section,
       stops: section.stops.map(stop => ({
         name: stop.name,
@@ -1179,10 +1193,15 @@
     }));
 
     // Fermate aggiunte dalla mappa: restano solo su questo dispositivo (localStorage),
-    // ognuno ha le sue. [{ code, name, address }]
+    // ognuno ha le sue. [{ code, name, address, section }]; `section` è una delle sezioni
+    // sopra oppure USER_SECTION_ID (Preferite, la sezione predefinita).
     const USER_STOPS_KEY = 'staffarda-bus:my-stops';
     const USER_SECTION_ID = 'mine';
+    const USER_SECTION_LABEL = 'Preferite';
+    const SECTION_CHOICES = [...config.map(section => [section.id, section.label]), [USER_SECTION_ID, USER_SECTION_LABEL]];
     let userStops = loadUserStops();
+    const userStopObjects = new Map(); // codice -> oggetto fermata, riusato per non riscaricare gli orari
+    const sections = [];
 
     function loadUserStops() {
       try {
@@ -1193,21 +1212,33 @@
       }
     }
 
-    function userSection() {
-      return {
-        id: USER_SECTION_ID,
-        label: 'Aggiunte da te',
-        stops: userStops.map(item => ({
-          name: item.name,
-          key: `user:${item.code}`,
-          user: true,
-          address: item.address,
-          sources: [{ code: item.code, show: null }],
-        })),
-      };
+    function userSectionOf(item) {
+      return config.some(section => section.id === item.section) ? item.section : USER_SECTION_ID;
     }
 
-    if (userStops.length) sections.push(userSection());
+    function userStopObject(item) {
+      let stop = userStopObjects.get(item.code);
+      if (!stop) {
+        stop = { key: `user:${item.code}`, user: true, sources: [{ code: item.code, show: null }] };
+        userStopObjects.set(item.code, stop);
+      }
+      stop.name = item.name;
+      stop.address = item.address;
+      return stop;
+    }
+
+    // Sezioni da mostrare: quelle del codice, con in fondo le fermate spostate lì, più Preferite
+    function composeSections() {
+      const byCode = new Set(userStops.map(item => item.code));
+      for (const code of userStopObjects.keys()) if (!byCode.has(code)) userStopObjects.delete(code);
+      const extra = id => userStops.filter(item => userSectionOf(item) === id).map(userStopObject);
+      const list = baseSections.map(section => ({ ...section, stops: [...section.stops, ...extra(section.id)] }));
+      const favourites = extra(USER_SECTION_ID);
+      if (favourites.length) list.push({ id: USER_SECTION_ID, label: USER_SECTION_LABEL, stops: favourites });
+      sections.splice(0, sections.length, ...list);
+    }
+
+    composeSections();
     const allStops = [];
     const allCodes = [];
 
@@ -1581,7 +1612,24 @@
         showToast('Fermata tolta');
       });
 
-      actions.append(renameBtn, removeBtn);
+      // Sposta in un'altra sezione (menu del telefono)
+      const move = el('select', 'stop-move');
+      move.setAttribute('aria-label', `Sposta ${stop.name} in un'altra sezione`);
+      move.title = 'Sposta in un\'altra sezione';
+      const current = userSectionOf(userStops.find(item => item.code === code) || {});
+      for (const [id, label] of SECTION_CHOICES) {
+        const option = el('option', null, label);
+        option.value = id;
+        option.selected = id === current;
+        move.append(option);
+      }
+      move.addEventListener('change', () => {
+        const label = SECTION_CHOICES.find(([id]) => id === move.value)?.[1];
+        setUserStops(userStops.map(item => (item.code === code ? { ...item, section: move.value } : item)));
+        showToast(`Spostata in ${label}`);
+      });
+
+      actions.append(move, renameBtn, removeBtn);
       return actions;
     }
 
@@ -1591,12 +1639,12 @@
       try {
         localStorage.setItem(USER_STOPS_KEY, JSON.stringify(userStops));
       } catch (e) {}
-      const index = sections.findIndex(section => section.id === USER_SECTION_ID);
-      if (index >= 0) sections.splice(index, 1);
-      if (userStops.length) sections.push(userSection());
+      composeSections();
       rebuildStopLists();
+      const closed = [...sectionsEl.querySelectorAll('details.section:not([open])')].map(node => node.dataset.id);
       sectionsEl.replaceChildren();
       buildSections();
+      closed.forEach(id => sectionsEl.querySelector(`details.section[data-id="${id}"]`)?.removeAttribute('open'));
       const worker = createWorkerClient();
       allStops.filter(stop => !stopState.has(stop)).forEach(stop => loadStop(stop, worker));
       if (stopsMap) drawMapStops();
@@ -1606,6 +1654,7 @@
     function buildSections() {
       for (const section of sections) {
         const details = el('details', `section ${section.id}`);
+        details.dataset.id = section.id;
         details.open = true;
 
         const summary = el('summary');
@@ -2074,8 +2123,8 @@
         event.preventDefault();
         const name = input.value.trim() || stop.name;
         const code = stop.sources[0].code;
-        setUserStops([...userStops.filter(item => item.code !== code), { code, name, address: stop.address || '' }]);
-        showToast(`${name} aggiunta in Orari`);
+        setUserStops([...userStops.filter(item => item.code !== code), { code, name, address: stop.address || '', section: USER_SECTION_ID }]);
+        showToast(`${name} aggiunta in ${USER_SECTION_LABEL}`);
       });
       return form;
     }
