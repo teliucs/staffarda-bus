@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>Staffarda Bus</title>
-<meta name="description" content="Orari live GTT per le mie fermate e per quelle vicine">
+<meta name="description" content="Orari live GTT per le mie fermate e mappa di tutte le fermate">
 <link rel="icon" href="logo/favicon.ico" sizes="any">
 <link rel="icon" href="logo/icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="logo/apple-touch-icon.png">
@@ -713,37 +713,70 @@
     --section-title: #5cd9ff;
   }
 
-  /* Vista "Vicino a me": stesse card, in verde */
-  .near {
-    --section-rgb: 61,220,151;
+  /* Vista Mappa: tutte le fermate GTT, la card della fermata scelta sotto la mappa */
+  .stops-map-wrap {
+    position: relative;
+    margin-bottom: 12px;
   }
 
-  .near-btn {
-    width: 100%;
-    margin-bottom: 12px;
-    padding: 14px 16px;
-    border: 1px solid rgb(61,220,151);
+  .stops-map {
+    height: min(58vh, 560px);
+    border: 1px solid var(--border);
     border-radius: var(--radius);
-    background: rgba(61,220,151,0.12);
+    overflow: hidden;
+  }
+
+  .stops-map.leaflet-container {
+    background: var(--display);
+    font: inherit;
+  }
+
+  .stops-map .leaflet-tile-pane {
+    filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85) saturate(0.5);
+  }
+
+  .map-hint {
+    position: absolute;
+    left: 50%;
+    top: 12px;
+    transform: translateX(-50%);
+    z-index: 500;
+    padding: 6px 12px;
+    border-radius: 8px;
+    background: var(--surface-active);
+    border: 1px solid var(--border);
     color: var(--text);
-    font-family: var(--font-display);
-    font-size: 1.05rem;
-    font-weight: 700;
+    font-size: 0.82rem;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  .map-locate {
+    position: absolute;
+    right: 10px;
+    bottom: 26px;
+    z-index: 500;
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-size: 1.15rem;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
   }
 
-  .near-btn:active {
-    transform: scale(0.99);
+  .map-locate:disabled {
+    opacity: 0.6;
   }
 
-  .near-btn:disabled {
-    cursor: default;
-    opacity: 0.7;
+  /* Card della fermata scelta: stessa grafica delle altre, in verde */
+  .map-stop {
+    --section-rgb: 61,220,151;
   }
 
-  .near-empty {
-    grid-column: 1 / -1;
+  .map-stop:empty {
+    display: none;
   }
 
   /* Vista deviazioni: si apre dal badge "!", con un link per tornare agli orari */
@@ -838,7 +871,7 @@
 
     <nav class="tabs" aria-label="Sezioni">
       <a class="tab" href="#orari" data-view="orari">Orari</a>
-      <a class="tab" href="#vicino" data-view="vicino">Vicino a me</a>
+      <a class="tab" href="#mappa" data-view="mappa">Mappa</a>
     </nav>
 
     <section id="viewOrari">
@@ -851,17 +884,21 @@
       <div class="hint">Nel dubbio non andare mai al Poli.</div>
     </section>
 
-    <section id="viewVicino" hidden>
+    <section id="viewMappa" hidden>
       <div class="status-row">
-        <span id="nearStatus"></span>
+        <span id="mapStatus"></span>
       </div>
 
-      <button class="near-btn" id="nearBtn" type="button">📍 Trova fermate vicine</button>
+      <div class="stops-map-wrap">
+        <div id="stopsMap" class="stops-map"></div>
+        <button class="map-locate" id="locateBtn" type="button" aria-label="Centra sulla mia posizione">📍</button>
+      </div>
 
-      <div id="nearList" class="grid near"></div>
+      <div id="mapStop" class="grid map-stop"></div>
 
       <div class="hint">
-        Posizioni delle fermate: <a href="https://www.gtt.to.it" target="_blank" rel="noopener">GTT S.p.A. – Gruppo Torinese Trasporti</a>
+        Tocca una fermata per vedere i prossimi passaggi.<br>
+        Fermate: <a href="https://www.gtt.to.it" target="_blank" rel="noopener">GTT S.p.A. – Gruppo Torinese Trasporti</a>
       </div>
     </section>
 
@@ -900,9 +937,10 @@
     const DATA_CACHE_KEY = 'staffarda-bus:last-data';
     // Oltre questa età i dati salvati non servono più: i bus sono già passati
     const DATA_CACHE_MAX_AGE_MS = 2 * 60 * 60 * 1000;
-    // Vicino a me: fermate entro questa distanza in linea d'aria, al massimo NEAR_MAX
-    const NEAR_RADIUS_M = 600;
-    const NEAR_MAX = 8;
+    // Mappa: sotto questo zoom le fermate sarebbero troppe e non si disegnano
+    const MAP_MIN_STOP_ZOOM = 15;
+    const MAP_START = { center: [45.0703, 7.6869], zoom: 15 }; // Torino centro
+    const STOP_COLOR = '#3ddc97';
     const STOPS_URL = 'stops.json';
 
     // Una fermata può avere un solo `code` + `show`, oppure più `sources`
@@ -973,10 +1011,10 @@
     const viewDeviazioni = document.getElementById('viewDeviazioni');
     const devList = document.getElementById('devList');
     const devStatus = document.getElementById('devStatus');
-    const viewVicino = document.getElementById('viewVicino');
-    const nearBtn = document.getElementById('nearBtn');
-    const nearList = document.getElementById('nearList');
-    const nearStatus = document.getElementById('nearStatus');
+    const viewMappa = document.getElementById('viewMappa');
+    const mapStatus = document.getElementById('mapStatus');
+    const mapStopEl = document.getElementById('mapStop');
+    const locateBtn = document.getElementById('locateBtn');
 
     // stop -> { status: 'loading' | 'ready' | 'error', rows: [{ line, times: [{ ts, realtime }] }] }
     const stopState = new Map();
@@ -990,10 +1028,13 @@
     let deviationMaps = [];
     let leafletPromise = null;
     let dataSavedAt = null;
-    let nearStops = []; // fermate trovate da "Vicino a me", stessa forma di allStops
-    let nearLoadedAt = 0;
-    let nearSearching = false;
     let stopsDataPromise = null;
+    let stopsMap = null; // mappa Leaflet della vista Mappa, creata la prima volta
+    let mapStopsLayer = null;
+    let mapHintEl = null;
+    let youMarker = null;
+    let selectedStop = null; // fermata toccata sulla mappa, stessa forma di allStops
+    let selectedLoadedAt = 0;
 
     function el(tag, className, text) {
       const node = document.createElement(tag);
@@ -1227,7 +1268,7 @@
     function renderAll() {
       const now = Date.now();
       allStops.forEach(stop => renderLive(stop, now));
-      nearStops.forEach(stop => renderLive(stop, now));
+      if (selectedStop) renderLive(selectedStop, now);
     }
 
     function buildCard(stop) {
@@ -1607,7 +1648,7 @@
       focusDeviation(lineKey);
     }
 
-    // --- Vista "Vicino a me" ------------------------------------------------
+    // --- Vista Mappa ----------------------------------------------------------
 
     // Elenco delle fermate GTT con coordinate (stops.json, dal GTFS di GTT):
     // si scarica solo la prima volta che serve
@@ -1648,18 +1689,55 @@
     }
 
     function positionError(e) {
-      if (e?.message === 'unsupported') return 'Questo browser non può usare la posizione.';
-      if (e?.code === 1) return 'Permesso per la posizione negato: attivalo nelle impostazioni del browser per questo sito.';
-      if (e?.code === 3) return 'Posizione non trovata in tempo. Riprova, magari all\'aperto.';
-      return 'Posizione non disponibile. Controlla che la localizzazione sia attiva e riprova.';
+      if (e?.message === 'unsupported') return 'Posizione non supportata dal browser';
+      if (e?.code === 1) return 'Posizione negata: attivala nelle impostazioni del sito';
+      return 'Posizione non trovata, riprova';
     }
 
-    function buildNearCard(stop) {
+    // Disegna solo le fermate dentro la parte di mappa visibile
+    async function drawMapStops() {
+      if (!stopsMap) return;
+      const L = window.L;
+      mapStopsLayer.clearLayers();
+      if (stopsMap.getZoom() < MAP_MIN_STOP_ZOOM) {
+        mapHintEl.hidden = false;
+        return;
+      }
+      mapHintEl.hidden = true;
+      let data;
+      try {
+        data = await loadStopsData();
+      } catch (e) {
+        mapStatus.textContent = 'Elenco fermate non disponibile';
+        return;
+      }
+      const bounds = stopsMap.getBounds().pad(0.2);
+      for (const [code, name, address, lat, lon] of data) {
+        if (!bounds.contains([lat, lon])) continue;
+        const selected = selectedStop?.sources[0].code === code;
+        L.circleMarker([lat, lon], {
+          radius: selected ? 11 : 8,
+          color: selected ? '#ffffff' : '#0a0b1e',
+          weight: selected ? 3 : 2,
+          fillColor: selected ? '#ffe14d' : STOP_COLOR,
+          fillOpacity: 1,
+        })
+          .bindTooltip(`${name} · ${code}`, { direction: 'top', offset: [0, -8] })
+          .on('click', () => selectMapStop(code, name, address, lat, lon))
+          .addTo(mapStopsLayer);
+      }
+    }
+
+    function buildMapStopCard(stop) {
       const card = el('article', 'stop');
       const head = el('div', 'stop-head');
       const main = el('div', 'stop-main');
       main.append(el('h2', 'stop-name', stop.name));
-      main.append(el('span', 'stop-code', `Fermata ${stop.sources[0].code} · ${walkLabel(stop.distance)}`));
+      // Numero e indirizzo, come sulla palina: distinguono fermate con lo stesso nome
+      const address = stop.address ? ` · ${stop.address}` : '';
+      main.append(el('span', 'stop-code', `Fermata ${stop.sources[0].code}${address}`));
+      const youPos = youMarker?.getLatLng();
+      if (youPos) main.append(el('span', 'stop-code', walkLabel(distanceM(youPos.lat, youPos.lng, stop.lat, stop.lon))));
 
       const gttLink = externalLink('gtt-link', stopUrl(stop.sources[0].code), 'GTT ↗');
       gttLink.setAttribute('aria-label', `${stop.name} sul sito GTT`);
@@ -1673,88 +1751,97 @@
       return card;
     }
 
-    function setNearMessage(text, kind = 'empty') {
-      const box = el('div', `stop-live ${kind} near-empty`, text);
-      nearList.replaceChildren(box);
-    }
-
-    async function refreshNear() {
-      if (!nearStops.length) return;
-      nearLoadedAt = Date.now();
-      const worker = createWorkerClient();
-      const results = await Promise.all(nearStops.map(stop => loadStop(stop, worker)));
-      const failed = results.filter(ok => !ok).length;
-      nearStatus.textContent = failed === nearStops.length
-        ? 'Orari non disponibili'
-        : `Aggiornato alle ${formatClock(Date.now())}`;
-    }
-
-    async function findNearby() {
-      if (nearSearching) return;
-      nearSearching = true;
-      nearBtn.disabled = true;
-      nearBtn.textContent = '📍 Cerco la tua posizione...';
-      nearStatus.textContent = '';
-      try {
-        let position, stopsData;
-        try {
-          [position, stopsData] = await Promise.all([
-            getPosition().catch(e => { throw { kind: 'position', e }; }),
-            loadStopsData().catch(e => { throw { kind: 'stops', e }; }),
-          ]);
-        } catch (err) {
-          setNearMessage(err.kind === 'position'
-            ? positionError(err.e)
-            : 'Elenco delle fermate non disponibile. Controlla la connessione e riprova.', 'error');
-          return;
-        }
-
-        const { latitude, longitude } = position.coords;
-        const found = stopsData
-          .map(([code, name, lat, lon]) => ({ code, name, distance: distanceM(latitude, longitude, lat, lon) }))
-          .filter(stop => stop.distance <= NEAR_RADIUS_M)
-          .sort((a, b) => a.distance - b.distance)
-          .slice(0, NEAR_MAX);
-
-        nearStops.forEach(stop => {
-          liveEls.delete(stop);
-          stopState.delete(stop);
-        });
-        nearStops = found.map(stop => ({
-          name: stop.name,
-          distance: stop.distance,
-          sources: [{ code: stop.code, show: null }],
-        }));
-
-        if (!nearStops.length) {
-          setNearMessage(`Nessuna fermata GTT entro ${NEAR_RADIUS_M} m da qui.`);
-          return;
-        }
-        nearList.replaceChildren(...nearStops.map(buildNearCard));
-        await refreshNear();
-      } finally {
-        nearSearching = false;
-        nearBtn.disabled = false;
-        nearBtn.textContent = nearStops.length ? '📍 Cerca di nuovo' : '📍 Trova fermate vicine';
+    async function refreshSelectedStop() {
+      const stop = selectedStop;
+      if (!stop) return;
+      selectedLoadedAt = Date.now();
+      const ok = await loadStop(stop, createWorkerClient());
+      if (stop === selectedStop) {
+        mapStatus.textContent = ok ? `Aggiornato alle ${formatClock(Date.now())}` : 'Orari non disponibili';
       }
     }
 
-    nearBtn.addEventListener('click', findNearby);
+    function selectMapStop(code, name, address, lat, lon) {
+      if (selectedStop) {
+        liveEls.delete(selectedStop);
+        stopState.delete(selectedStop);
+      }
+      selectedStop = { name, address, lat, lon, sources: [{ code, show: null }] };
+      mapStopEl.replaceChildren(buildMapStopCard(selectedStop));
+      drawMapStops();
+      // Su telefono la card è sotto la mappa: la si porta in vista
+      mapStopEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      refreshSelectedStop();
+    }
+
+    async function locateMe() {
+      locateBtn.disabled = true;
+      mapStatus.textContent = 'Cerco la tua posizione...';
+      try {
+        const { latitude, longitude, accuracy } = (await getPosition()).coords;
+        const L = window.L;
+        if (!youMarker) {
+          youMarker = L.circleMarker([latitude, longitude], {
+            radius: 8, color: '#ffffff', weight: 3, fillColor: '#4d9bff', fillOpacity: 1,
+          }).bindTooltip('Sei qui').addTo(stopsMap);
+        } else {
+          youMarker.setLatLng([latitude, longitude]);
+        }
+        stopsMap.setView([latitude, longitude], Math.max(stopsMap.getZoom(), 17));
+        mapStatus.textContent = accuracy > 150 ? 'Posizione approssimativa' : '';
+      } catch (e) {
+        mapStatus.textContent = positionError(e);
+      } finally {
+        locateBtn.disabled = false;
+      }
+    }
+
+    async function openMap() {
+      if (stopsMap) {
+        stopsMap.invalidateSize();
+        return;
+      }
+      let L;
+      try {
+        L = await loadLeaflet();
+      } catch (e) {
+        mapStatus.textContent = 'Mappa non disponibile: controlla la connessione';
+        return;
+      }
+      if (stopsMap) return;
+      // Canvas: centinaia di fermate restano fluide anche su telefono
+      stopsMap = L.map('stopsMap', { preferCanvas: true, zoomControl: false }).setView(MAP_START.center, MAP_START.zoom);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      }).addTo(stopsMap);
+      mapStopsLayer = L.layerGroup().addTo(stopsMap);
+      mapHintEl = el('div', 'map-hint', 'Avvicinati per vedere le fermate');
+      mapHintEl.hidden = true;
+      document.getElementById('stopsMap').parentElement.append(mapHintEl);
+      stopsMap.on('moveend', drawMapStops);
+      drawMapStops();
+      locateMe();
+    }
+
+    locateBtn.addEventListener('click', () => {
+      if (stopsMap) locateMe();
+    });
 
     // --- Navigazione tra le viste ---------------------------------------------
 
     function currentView() {
       if (location.hash.startsWith('#deviazioni')) return 'deviazioni';
-      if (location.hash === '#vicino') return 'vicino';
+      if (location.hash === '#mappa') return 'mappa';
       return 'orari';
     }
 
-    // #orari, #vicino, #deviazioni oppure #deviazioni-15 (apre e scorre fino alla linea).
+    // #orari, #mappa, #deviazioni oppure #deviazioni-15 (apre e scorre fino alla linea).
     // Le deviazioni non hanno una scheda: si aprono dal badge "!" degli orari.
     function showView() {
       const view = currentView();
       viewOrari.hidden = view !== 'orari';
-      viewVicino.hidden = view !== 'vicino';
+      viewMappa.hidden = view !== 'mappa';
       viewDeviazioni.hidden = view !== 'deviazioni';
       const activeTab = view === 'deviazioni' ? 'orari' : view;
       document.querySelectorAll('.tab').forEach(tab => {
@@ -1765,15 +1852,7 @@
         window.scrollTo(0, 0);
         openDeviations(location.hash.slice('#deviazioni-'.length) || null);
       }
-      if (view === 'vicino' && !nearStops.length) autoFindNearby();
-    }
-
-    // Se il permesso per la posizione è già stato dato, la ricerca parte da sola
-    async function autoFindNearby() {
-      try {
-        const status = await navigator.permissions?.query({ name: 'geolocation' });
-        if (status?.state === 'granted') findNearby();
-      } catch (e) {}
+      if (view === 'mappa') openMap();
     }
 
     // Nasconde in locale i passaggi già avvenuti e ricarica i dati
@@ -1783,7 +1862,7 @@
       if (document.visibilityState !== 'visible') return;
       if (Date.now() - lastRefresh >= AUTO_REFRESH_MS) refresh();
       const view = currentView();
-      if (view === 'vicino' && nearStops.length && Date.now() - nearLoadedAt >= AUTO_REFRESH_MS) refreshNear();
+      if (view === 'mappa' && selectedStop && Date.now() - selectedLoadedAt >= AUTO_REFRESH_MS) refreshSelectedStop();
       if (view === 'deviazioni' && Date.now() - deviationsLoadedAt > DEVIATIONS_MAX_AGE_MS) loadDeviations();
     }
 
@@ -1794,9 +1873,10 @@
         loadDeviations();
         return;
       }
-      if (view === 'vicino') {
-        showToast('Cerco le fermate vicine');
-        findNearby();
+      if (view === 'mappa') {
+        showToast(selectedStop ? 'Aggiorno la fermata' : 'Cerco la tua posizione');
+        if (selectedStop) refreshSelectedStop();
+        else if (stopsMap) locateMe();
         return;
       }
       showToast('Aggiorno gli orari');

@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Staffarda Bus",
   "short_name": "Staffarda Bus",
-  "description": "Orari live GTT per le mie fermate e per quelle vicine",
+  "description": "Orari live GTT per le mie fermate e mappa di tutte le fermate",
   "lang": "it",
   "start_url": "./",
   "scope": "./",

@@ -8,7 +8,7 @@ The project was built to quickly check the next buses for the stops I actually u
 
 * Live upcoming bus arrivals, with a green dot on real-time (GPS) times
 * Auto-refresh every ~45 seconds and when you come back to the app
-* **Vicino a me**: finds the GTT stops around you (within 600 m) and shows their live arrivals, all lines
+* **Mappa**: all GTT stops on a map around you; tap one to see its live arrivals, all lines
 * Deviations view (opened from the yellow `!` next to a line): full GTT notices, skipped stops and a map of the stretch not served
 * Stops grouped into collapsible sections (Andata, Ritorno, Misc)
 * Installable PWA: works offline and shows the last downloaded times
@@ -24,16 +24,16 @@ Everything runs in the browser from `index.html`. For each stop the app uses two
 
 Times are shown as absolute clock times (e.g. `12:53`) and buses that have already passed disappear automatically.
 
-## Vicino a me
+## Mappa
 
-The **Vicino a me** tab asks for your position (only when you tap the button, or automatically
-if you already allowed it) and lists the 8 closest GTT stops within 600 m, with distance and
-walking time. Each stop shows the live arrivals of every line, using the same sources as the
-other cards.
+The **Mappa** tab shows every GTT stop on an OpenStreetMap map (from zoom 15, so it stays fast).
+It centers on your position when you allow it (📍 button to re-center). Tap a stop to see its
+number, address, walking distance and the live arrivals of all its lines (bus, tram and metro),
+using the same sources as the other cards; they refresh every ~45 seconds.
 
 Stop positions come from `stops.json`, generated from the `stops.txt` file of GTT's
-[GTFS feed](https://www.gtt.to.it/open_data/gtt_gtfs.zip) (format: `[palina, name, lat, lon]`).
-The position never leaves the device: the search runs entirely in the browser.
+[GTFS feed](https://www.gtt.to.it/open_data/gtt_gtfs.zip) (format: `[palina, name, address, lat, lon]`).
+Your position never leaves the device.
 
 To update the stops:
 
