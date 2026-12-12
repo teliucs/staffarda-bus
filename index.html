@@ -513,7 +513,7 @@
   }
 
   .dev-map {
-    height: 260px;
+    height: 320px;
     margin-top: 12px;
     border-radius: 8px;
     overflow: hidden;
@@ -553,6 +553,20 @@
     border-radius: 50%;
     border: 2px solid var(--swatch);
     background: var(--bg);
+  }
+
+  .dev-legend span.is-skip::before {
+    content: '✕';
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 2px solid var(--swatch);
+    background: var(--bg);
+    color: var(--swatch);
+    font-size: 0.5rem;
+    font-weight: 900;
+    line-height: 12px;
+    text-align: center;
   }
 
   .dev-legend span.is-warn::before {
@@ -612,9 +626,54 @@
     font: inherit;
   }
 
-  /* Mappa OpenStreetMap standard resa scura per stare con il tema dell'app */
-  .dev-map .leaflet-tile-pane {
-    filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85) saturate(0.5);
+  /* Scritte fisse sulla mappa delle deviazioni ("Il bus non passa di qui", inizio/fine) */
+  .leaflet-tooltip.map-label {
+    padding: 3px 7px;
+    border: 1px solid var(--label-color, #ffd23f);
+    border-radius: 6px;
+    background: rgba(10, 11, 30, 0.92);
+    color: var(--text);
+    font-size: 0.74rem;
+    font-weight: 700;
+    line-height: 1.3;
+    white-space: nowrap;
+    box-shadow: none;
+  }
+
+  .leaflet-tooltip.map-label.is-ends {
+    text-align: center;
+  }
+
+  /* Pulsanti + e − scuri come il resto dell'app */
+  .dev-map .leaflet-bar a {
+    background: var(--surface);
+    color: var(--text);
+    border-color: var(--border);
+  }
+
+  .dev-map .leaflet-bar {
+    border-color: var(--border);
+  }
+
+  .leaflet-tooltip.map-label::before {
+    display: none;
+  }
+
+  .leaflet-tooltip.map-label.is-ends {
+    --label-color: #ffffff;
+  }
+
+  /* Fermata saltata: cerchio con la croce */
+  .map-skip-icon {
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--bg);
+    border: 2px solid #ffd23f;
+    color: #ffd23f;
+    font-size: 0.62rem;
+    font-weight: 900;
+    line-height: 1;
   }
 
   .dev-map-wrap {
@@ -813,12 +872,14 @@
   }
 
   /* Nomi delle vie su un livello a parte, schiariti: sulla mappa scura si leggono meglio */
-  .stops-map .leaflet-labels-pane {
+  .stops-map .leaflet-labels-pane,
+  .dev-map .leaflet-labels-pane {
     filter: brightness(1.9) contrast(1.15);
   }
 
   /* Crediti della mappa (obbligatori per CARTO e OpenStreetMap): piccoli e discreti */
-  .stops-map.leaflet-container .leaflet-control-attribution {
+  .stops-map.leaflet-container .leaflet-control-attribution,
+  .dev-map.leaflet-container .leaflet-control-attribution {
     margin: 0;
     padding: 1px 6px;
     border-radius: 0 6px 0 0;
@@ -828,7 +889,8 @@
     line-height: 1.5;
   }
 
-  .stops-map.leaflet-container .leaflet-control-attribution a {
+  .stops-map.leaflet-container .leaflet-control-attribution a,
+  .dev-map.leaflet-container .leaflet-control-attribution a {
     color: inherit;
   }
 
@@ -1791,6 +1853,29 @@
       return deviationsLoading;
     }
 
+    // Sfondo comune alle mappe: CARTO Dark Matter senza nomi + nomi delle vie su un livello
+    // a parte (schiarito via CSS), crediti piccoli in basso a sinistra.
+    function addBaseMap(L, map) {
+      L.control.attribution({ prefix: false, position: 'bottomleft' }).addTo(map);
+      map.createPane('labels');
+      const labelsPane = map.getPane('labels');
+      labelsPane.classList.add('leaflet-labels-pane');
+      labelsPane.style.pointerEvents = 'none';
+      labelsPane.style.zIndex = 350; // sopra la mappa, sotto percorsi e fermate
+      const tileOptions = { maxNativeZoom: 18, maxZoom: 20 };
+      const layers = [
+        L.tileLayer(MAP_TILES, { ...tileOptions, attribution: MAP_ATTRIBUTION }),
+        L.tileLayer(MAP_LABELS, { ...tileOptions, pane: 'labels' }),
+      ];
+      for (const layer of layers) {
+        // Se le tile @2x non esistessero, si torna a quelle normali
+        layer.once('tileerror', () => {
+          if (layer._url.includes('{r}')) layer.setUrl(layer._url.replace('{r}', ''));
+        });
+        layer.addTo(map);
+      }
+    }
+
     // Colori della mappa scelti sull'asse blu-giallo (leggibili anche con protanopia):
     // le direzioni si distinguono per luminosità, gli elementi della deviazione anche per forma
     const ROUTE_COLORS = ['#4d9bff', '#b8f0ff', '#8c7dff', '#9aa6b8'];
@@ -1828,18 +1913,18 @@
       const wrap = el('div', 'dev-map-wrap');
       const map = el('div', 'dev-map');
 
-      const items = data.routes.map((route, i) => [routeLabel(route), ROUTE_COLORS[i % ROUTE_COLORS.length], 'line']);
+      const items = data.routes.map((route, i) => [`Percorso normale · ${routeLabel(route)}`, ROUTE_COLORS[i % ROUTE_COLORS.length], 'line']);
       if (data.deviations.some(d => d.paths.length)) {
-        items.push(['Tratto non percorso', SKIPPED_COLOR, 'dashed']);
+        items.push(['Qui il bus non passa', SKIPPED_COLOR, 'dashed']);
       }
       if (data.deviations.some(d => d.skipped?.length)) {
-        items.push(['Fermate saltate', SKIPPED_COLOR, 'ring']);
+        items.push(['Fermata saltata', SKIPPED_COLOR, 'skip']);
       }
       if (data.deviations.length) {
-        items.push(['Inizio e fine deviazione', ENDS_COLOR, 'ring']);
+        items.push(['Dove inizia e finisce la deviazione', ENDS_COLOR, 'ring']);
       }
       if (data.alerts.some(alert => alert.stops?.length)) {
-        items.push(['Fermate citate negli avvisi', SKIPPED_COLOR, 'warn']);
+        items.push(['Fermata citata nell\'avviso', SKIPPED_COLOR, 'warn']);
       }
       const legend = el('div', 'dev-legend');
       for (const [label, color, kind] of items) {
@@ -1864,19 +1949,27 @@
       const map = L.map(container, {
         scrollWheelZoom: false,
         dragging: !L.Browser.mobile,
+        attributionControl: false,
       });
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      }).addTo(map);
+      addBaseMap(L, map);
 
+      // Percorsi normali sottili e un po' trasparenti: in primo piano c'è la deviazione
       const lineBounds = L.latLngBounds([]);
       data.routes.forEach((route, i) => {
-        const polyline = L.polyline(route.path, { color: ROUTE_COLORS[i % ROUTE_COLORS.length], weight: 4, opacity: 0.8 })
-          .bindTooltip(routeLabel(route), { sticky: true })
+        const polyline = L.polyline(route.path, { color: ROUTE_COLORS[i % ROUTE_COLORS.length], weight: 3, opacity: 0.6 })
+          .bindTooltip(`Percorso normale · ${routeLabel(route)}`, { sticky: true })
           .addTo(map);
         lineBounds.extend(polyline.getBounds());
       });
+
+      // Scritta fissa sulla mappa, sempre visibile
+      const label = (latlng, text, extraClass = '', direction = 'top') => L.tooltip({
+        permanent: true,
+        direction,
+        offset: direction === 'bottom' ? [0, 10] : [0, -10],
+        className: `map-label ${extraClass}`,
+        interactive: false,
+      }).setLatLng(latlng).setContent(text).addTo(map);
 
       // Zona su cui centrare la mappa: deviazioni e fermate citate, altrimenti tutta la linea
       const focus = L.latLngBounds([]);
@@ -1889,16 +1982,31 @@
         // GTT pubblica il tratto del percorso normale che non viene fatto,
         // non il percorso alternativo (quello è solo nel testo dell'avviso)
         if (deviation.paths.length) {
-          const stretch = L.polyline(deviation.paths, { color: SKIPPED_COLOR, weight: 6, opacity: 1, dashArray: '10 8' }).addTo(map);
+          const stretch = L.polyline(deviation.paths, { color: SKIPPED_COLOR, weight: 6, opacity: 1, dashArray: '10 8' })
+            .bindTooltip('Qui il bus non passa', { sticky: true })
+            .addTo(map);
           focus.extend(stretch.getBounds());
+          // Scritta a metà del tratto più lungo
+          const longest = deviation.paths.reduce((a, b) => (b.length > a.length ? b : a), []);
+          if (longest.length) label(longest[Math.floor(longest.length / 2)], 'Qui il bus non passa');
         }
         for (const stop of deviation.skipped || []) {
-          addStop(stop, { radius: 5, color: SKIPPED_COLOR, weight: 3, fillColor: '#0a0b1e', fillOpacity: 1 }, 'Saltata: ');
+          L.marker([stop.lat, stop.lng], {
+            icon: L.divIcon({ className: 'map-skip-icon', html: '✕', iconSize: [16, 16] }),
+            zIndexOffset: 500,
+          }).bindTooltip(`Fermata saltata: ${stop.name} · ${stop.id}`).addTo(map);
+          focus.extend([stop.lat, stop.lng]);
         }
         const route = data.routes.find(r => r.id === deviation.route);
-        for (const [end, label] of [[deviation.from, 'Inizio deviazione: '], [deviation.to, 'Fine deviazione: ']]) {
+        const dir = deviation.direction ? ` (verso ${deviation.direction})` : '';
+        // Inizio sotto la linea e fine sopra, così le scritte non si sovrappongono
+        for (const [end, text, side] of [[deviation.from, 'Inizio deviazione', 'bottom'], [deviation.to, 'Fine deviazione', 'top']]) {
           const stop = route?.stops.find(s => s.id === end.id);
-          if (stop) addStop(stop, { radius: 8, color: ENDS_COLOR, weight: 4, fillColor: '#0a0b1e', fillOpacity: 1 }, label);
+          if (!stop) continue;
+          addStop(stop, { radius: 8, color: ENDS_COLOR, weight: 4, fillColor: '#0a0b1e', fillOpacity: 1 }, `${text}${dir}: `);
+          const content = el('span');
+          content.append(text, el('br'), stop.name);
+          label([stop.lat, stop.lng], content, 'is-ends', side);
         }
       }
 
@@ -1914,7 +2022,8 @@
       }
 
       map.detourBounds = focus.isValid() ? focus : lineBounds;
-      map.fitBounds(map.detourBounds, { padding: [24, 24], maxZoom: 16 });
+      // Margine ampio: le scritte fisse non devono finire fuori dalla mappa
+      map.fitBounds(map.detourBounds, { padding: [60, 60], maxZoom: 16 });
       deviationMaps.push(map);
     }
 
@@ -1992,7 +2101,7 @@
       } else {
         deviationMaps.forEach(map => {
           map.invalidateSize();
-          map.fitBounds(map.detourBounds, { padding: [20, 20] });
+          map.fitBounds(map.detourBounds, { padding: [60, 60], maxZoom: 16 });
         });
       }
       focusDeviation(lineKey);
@@ -2192,23 +2301,7 @@
       // Canvas: centinaia di fermate restano fluide anche su telefono
       stopsMap = L.map('stopsMap', { preferCanvas: true, zoomControl: false, attributionControl: false })
         .setView(MAP_START.center, MAP_START.zoom);
-      L.control.attribution({ prefix: false, position: 'bottomleft' }).addTo(stopsMap);
-      stopsMap.createPane('labels');
-      stopsMap.getPane('labels').classList.add('leaflet-labels-pane');
-      stopsMap.getPane('labels').style.pointerEvents = 'none';
-      stopsMap.getPane('labels').style.zIndex = 350; // sopra la mappa, sotto le fermate
-      const tileOptions = { maxNativeZoom: 18, maxZoom: 20 };
-      const layers = [
-        L.tileLayer(MAP_TILES, { ...tileOptions, attribution: MAP_ATTRIBUTION }),
-        L.tileLayer(MAP_LABELS, { ...tileOptions, pane: 'labels' }),
-      ];
-      for (const layer of layers) {
-        // Se le tile @2x non esistessero, si torna a quelle normali
-        layer.once('tileerror', () => {
-          if (layer._url.includes('{r}')) layer.setUrl(layer._url.replace('{r}', ''));
-        });
-        layer.addTo(stopsMap);
-      }
+      addBaseMap(L, stopsMap);
       mapStopsLayer = L.layerGroup().addTo(stopsMap);
       mapHintEl = el('div', 'map-hint', 'Avvicinati per vedere le fermate');
       mapHintEl.hidden = true;
