@@ -802,48 +802,54 @@
     color: var(--text);
   }
 
-  /* Menu "sposta in": piccolo come i pulsanti accanto */
-  .stop-move {
-    max-width: 92px;
-    height: 26px;
-    padding: 0 4px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    color: var(--muted);
-    font: inherit;
-    font-size: 0.75rem;
-    cursor: pointer;
+  /* Modulo per salvare o modificare una fermata (nome + sezione) */
+  .stop-form {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
   }
 
-  .stop-name-input,
-  .add-stop-name {
+  .stop-form-field {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .stop-form-label {
+    color: var(--muted);
+    font-size: 0.75rem;
+  }
+
+  .stop-form-input {
     width: 100%;
     min-width: 0;
-    padding: 6px 8px;
-    border: 1px solid var(--accent);
+    height: 34px;
+    padding: 0 8px;
+    border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     background: var(--display);
     color: var(--text);
     font: inherit;
-    font-weight: 700;
+    font-size: 0.9rem;
   }
 
-  .add-stop {
+  .stop-form-input:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 0;
+  }
+
+  .stop-form-buttons {
+    grid-column: 1 / -1;
     display: flex;
+    justify-content: flex-end;
     gap: 8px;
-    margin-top: 10px;
   }
 
-  .add-stop-name {
-    flex: 1;
-    border-color: var(--border);
-    font-weight: 400;
-  }
-
-  .add-stop-btn {
-    flex: 0 0 auto;
-    padding: 6px 12px;
+  .stop-form-btn {
+    padding: 7px 14px;
     border: 1px solid rgb(255,159,67);
     border-radius: var(--radius-sm);
     background: rgba(255,159,67,0.15);
@@ -851,6 +857,13 @@
     font: inherit;
     font-weight: 700;
     cursor: pointer;
+  }
+
+  .stop-form-btn.is-secondary {
+    border-color: var(--border);
+    background: none;
+    color: var(--muted);
+    font-weight: 400;
   }
 
   /* Vista Mappa: tutte le fermate GTT, la card della fermata scelta sotto la mappa */
@@ -1619,7 +1632,7 @@
       const gttLink = externalLink('gtt-link', stopUrl(stop.sources[0].code), 'GTT ↗');
       gttLink.setAttribute('aria-label', `${stop.name} sul sito GTT`);
       head.append(main);
-      if (stop.user) head.append(buildUserStopActions(stop, main));
+      if (stop.user) head.append(buildUserStopActions(stop, card));
       head.append(gttLink);
 
       // Gli orari stanno sotto l'intestazione e usano tutta la larghezza della card
@@ -1631,67 +1644,86 @@
       return card;
     }
 
-    // Fermate aggiunte da te: si possono rinominare (✎) o togliere (✕)
-    function buildUserStopActions(stop, main) {
+    // Modulo per salvare o modificare una fermata: nome e sezione in cui metterla
+    function buildStopForm({ name, section, submitLabel, onSubmit, onCancel }) {
+      const form = el('form', 'stop-form');
+      const nameField = el('label', 'stop-form-field');
+      nameField.append(el('span', 'stop-form-label', 'Nome'));
+      const input = el('input', 'stop-form-input');
+      input.value = name;
+      input.maxLength = 40;
+      nameField.append(input);
+
+      const sectionField = el('label', 'stop-form-field');
+      sectionField.append(el('span', 'stop-form-label', 'Sezione'));
+      const select = el('select', 'stop-form-input');
+      for (const [id, label] of SECTION_CHOICES) {
+        const option = el('option', null, label);
+        option.value = id;
+        option.selected = id === section;
+        select.append(option);
+      }
+      sectionField.append(select);
+
+      const buttons = el('div', 'stop-form-buttons');
+      if (onCancel) {
+        const cancel = el('button', 'stop-form-btn is-secondary', 'Annulla');
+        cancel.type = 'button';
+        cancel.addEventListener('click', onCancel);
+        buttons.append(cancel);
+      }
+      const submit = el('button', 'stop-form-btn', submitLabel);
+      submit.type = 'submit';
+      buttons.append(submit);
+
+      form.append(nameField, sectionField, buttons);
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        onSubmit(input.value.trim() || name, select.value);
+      });
+      form.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && onCancel) onCancel();
+      });
+      return form;
+    }
+
+    function sectionLabel(id) {
+      return SECTION_CHOICES.find(([key]) => key === id)?.[1] || USER_SECTION_LABEL;
+    }
+
+    // Fermate salvate da te: ✎ apre il modulo (nome e sezione), ✕ la toglie
+    function buildUserStopActions(stop, card) {
       const code = stop.sources[0].code;
       const actions = el('div', 'stop-actions');
-      const renameBtn = el('button', 'stop-action', '✎');
-      renameBtn.type = 'button';
-      renameBtn.setAttribute('aria-label', `Rinomina ${stop.name}`);
-      renameBtn.addEventListener('click', () => {
-        const title = main.querySelector('.stop-name');
-        const input = el('input', 'stop-name-input');
-        input.value = stop.name;
-        input.maxLength = 40;
-        input.setAttribute('aria-label', 'Nome della fermata');
-        let done = false;
-        const finish = save => {
-          if (done) return;
-          done = true;
-          const name = input.value.trim();
-          if (save && name && name !== stop.name) {
-            setUserStops(userStops.map(item => (item.code === code ? { ...item, name } : item)));
-            showToast('Nome salvato');
-          } else {
-            input.replaceWith(title);
-          }
-        };
-        input.addEventListener('keydown', event => {
-          if (event.key === 'Enter') finish(true);
-          if (event.key === 'Escape') finish(false);
+      const editBtn = el('button', 'stop-action', '✎');
+      editBtn.type = 'button';
+      editBtn.setAttribute('aria-label', `Modifica ${stop.name}`);
+      editBtn.addEventListener('click', () => {
+        if (card.querySelector('.stop-form')) return;
+        const item = userStops.find(entry => entry.code === code);
+        const form = buildStopForm({
+          name: stop.name,
+          section: userSectionOf(item || {}),
+          submitLabel: 'Salva',
+          onCancel: () => form.remove(),
+          onSubmit: (name, section) => {
+            setUserStops(userStops.map(entry => (entry.code === code ? { ...entry, name, section } : entry)));
+            showToast(`Salvata in ${sectionLabel(section)}`);
+          },
         });
-        input.addEventListener('blur', () => finish(true));
-        title.replaceWith(input);
-        input.focus();
-        input.select();
+        card.querySelector('.stop-head').after(form);
+        form.querySelector('input').focus();
       });
 
       const removeBtn = el('button', 'stop-action', '✕');
       removeBtn.type = 'button';
       removeBtn.setAttribute('aria-label', `Togli ${stop.name} dai tuoi orari`);
       removeBtn.addEventListener('click', () => {
-        setUserStops(userStops.filter(item => item.code !== code));
+        setUserStops(userStops.filter(entry => entry.code !== code));
         showToast('Fermata tolta');
       });
 
-      // Sposta in un'altra sezione (menu del telefono)
-      const move = el('select', 'stop-move');
-      move.setAttribute('aria-label', `Sposta ${stop.name} in un'altra sezione`);
-      move.title = 'Sposta in un\'altra sezione';
-      const current = userSectionOf(userStops.find(item => item.code === code) || {});
-      for (const [id, label] of SECTION_CHOICES) {
-        const option = el('option', null, label);
-        option.value = id;
-        option.selected = id === current;
-        move.append(option);
-      }
-      move.addEventListener('change', () => {
-        const label = SECTION_CHOICES.find(([id]) => id === move.value)?.[1];
-        setUserStops(userStops.map(item => (item.code === code ? { ...item, section: move.value } : item)));
-        showToast(`Spostata in ${label}`);
-      });
-
-      actions.append(move, renameBtn, removeBtn);
+      actions.append(editBtn, removeBtn);
       return actions;
     }
 
@@ -2218,24 +2250,18 @@
       return card;
     }
 
-    // "Aggiungi ai miei orari", con il nome che si preferisce (proposto quello GTT)
+    // "Salva nei miei orari": nome (proposto quello GTT) e sezione in cui metterla
     function buildAddStopForm(stop) {
-      const form = el('form', 'add-stop');
-      const input = el('input', 'add-stop-name');
-      input.value = stop.name;
-      input.maxLength = 40;
-      input.setAttribute('aria-label', 'Nome con cui salvarla');
-      const button = el('button', 'add-stop-btn', '＋ Aggiungi ai miei');
-      button.type = 'submit';
-      form.append(input, button);
-      form.addEventListener('submit', event => {
-        event.preventDefault();
-        const name = input.value.trim() || stop.name;
-        const code = stop.sources[0].code;
-        setUserStops([...userStops.filter(item => item.code !== code), { code, name, address: stop.address || '', section: USER_SECTION_ID }]);
-        showToast(`${name} aggiunta in ${USER_SECTION_LABEL}`);
+      const code = stop.sources[0].code;
+      return buildStopForm({
+        name: stop.name,
+        section: USER_SECTION_ID,
+        submitLabel: '＋ Salva nei miei orari',
+        onSubmit: (name, section) => {
+          setUserStops([...userStops.filter(item => item.code !== code), { code, name, address: stop.address || '', section }]);
+          showToast(`${name} salvata in ${sectionLabel(section)}`);
+        },
       });
-      return form;
     }
 
     async function refreshSelectedStop() {
