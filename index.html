@@ -731,10 +731,6 @@
     font: inherit;
   }
 
-  .stops-map .leaflet-tile-pane {
-    filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85) saturate(0.5);
-  }
-
   .map-hint {
     position: absolute;
     left: 50%;
@@ -941,6 +937,11 @@
     const MAP_MIN_STOP_ZOOM = 15;
     const MAP_START = { center: [45.0703, 7.6869], zoom: 15 }; // Torino centro
     const STOP_COLOR = '#3ddc97';
+    // Mappa scura CARTO Dark Matter. La chiave è pubblica per natura (sta nella pagina):
+    // su carto.com è limitata al sito teliucs.github.io. Piano gratuito: 5 milioni di tile al mese.
+    const CARTO_KEY = 'cb1_5p7t_1_05c41792daeeddfb97873fdd';
+    const MAP_TILES = `https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}.png?key=${CARTO_KEY}`;
+    const MAP_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, &copy; <a href="https://carto.com/attribution/">CARTO</a>';
     const STOPS_URL = 'stops.json';
 
     // Una fermata può avere un solo `code` + `show`, oppure più `sources`
@@ -1811,9 +1812,10 @@
       if (stopsMap) return;
       // Canvas: centinaia di fermate restano fluide anche su telefono
       stopsMap = L.map('stopsMap', { preferCanvas: true, zoomControl: false }).setView(MAP_START.center, MAP_START.zoom);
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      L.tileLayer(MAP_TILES, {
+        maxNativeZoom: 18,
+        maxZoom: 20,
+        attribution: MAP_ATTRIBUTION,
       }).addTo(stopsMap);
       mapStopsLayer = L.layerGroup().addTo(stopsMap);
       mapHintEl = el('div', 'map-hint', 'Avvicinati per vedere le fermate');
