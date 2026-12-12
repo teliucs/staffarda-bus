@@ -1197,9 +1197,10 @@
     // Mappa: sotto questo zoom le fermate sarebbero troppe e non si disegnano
     const MAP_MIN_STOP_ZOOM = 15;
     const MAP_START = { center: [45.0703, 7.6869], zoom: 15 }; // Torino centro
-    // Mappa: verde = fermate GTT, arancione = fermate salvate (in qualsiasi sezione), blu = tu
-    const STOP_COLOR = '#3ddc97';
-    const SAVED_STOP_COLOR = '#ff9f43';
+    // Mappa: fermate GTT grigio-lilla e piccole, fermate salvate gialle e più grandi, tu in blu.
+    // Colori distanti anche in luminosità, così si distinguono pure con il daltonismo.
+    const STOP_COLOR = '#8a90c0';
+    const SAVED_STOP_COLOR = '#ffd23f';
     // Mappa scura CARTO Dark Matter. La chiave è pubblica per natura (sta nella pagina):
     // su carto.com è limitata al sito teliucs.github.io. Piano gratuito: 5 milioni di tile al mese.
     const CARTO_KEY = 'cb1_5p7t_1_05c41792daeeddfb97873fdd';
@@ -2212,7 +2213,7 @@
         const mine = myStopCodes.get(code);
         L.circleMarker([lat, lon], {
           // La fermata toccata resta del suo colore, solo più grande e con il bordo bianco
-          radius: selected ? 11 : mine ? 9 : 8,
+          radius: selected ? 11 : mine ? 9 : 7,
           color: selected ? '#ffffff' : '#0a0b1e',
           weight: selected ? 3 : 2,
           fillColor: mine ? SAVED_STOP_COLOR : STOP_COLOR,
