@@ -8,7 +8,8 @@ The project was built to quickly check the next buses for the stops I actually u
 
 * Live upcoming bus arrivals, with a green dot on real-time (GPS) times
 * Auto-refresh every ~45 seconds and when you come back to the app
-* Deviations view: full GTT notices, skipped stops and a map of the stretch not served
+* **Vicino a me**: finds the GTT stops around you (within 600 m) and shows their live arrivals, all lines
+* Deviations view (opened from the yellow `!` next to a line): full GTT notices, skipped stops and a map of the stretch not served
 * Stops grouped into collapsible sections (Andata, Ritorno, Misc)
 * Installable PWA: works offline and shows the last downloaded times
 * Single static file, no dependencies, no build step
@@ -22,6 +23,29 @@ Everything runs in the browser from `index.html`. For each stop the app uses two
 2. **Cloudflare Worker (fallback and alerts)**: used when GPA fails or doesn't answer within 5 seconds, and to read line deviation alerts.
 
 Times are shown as absolute clock times (e.g. `12:53`) and buses that have already passed disappear automatically.
+
+## Vicino a me
+
+The **Vicino a me** tab asks for your position (only when you tap the button, or automatically
+if you already allowed it) and lists the 8 closest GTT stops within 600 m, with distance and
+walking time. Each stop shows the live arrivals of every line, using the same sources as the
+other cards.
+
+Stop positions come from `stops.json`, generated from the `stops.txt` file of GTT's
+[GTFS feed](https://www.gtt.to.it/open_data/gtt_gtfs.zip) (format: `[palina, name, lat, lon]`).
+The position never leaves the device: the search runs entirely in the browser.
+
+To update the stops:
+
+```
+curl -LO https://www.gtt.to.it/open_data/gtt_gtfs.zip
+unzip -o gtt_gtfs.zip stops.txt
+python3 tools/build-stops.py stops.txt
+```
+
+Then bump the `CACHE` version in `sw.js`.
+
+Stop data: GTT S.p.A. – Gruppo Torinese Trasporti ([gtt.to.it](https://www.gtt.to.it)), used under GTT's GTFS license (non-commercial use, with attribution).
 
 ## Cloudflare Worker
 
@@ -56,7 +80,7 @@ Deviation alerts come back as entries whose `line` starts with the line number f
 
 ## Deviations Worker
 
-The **Deviazioni** tab uses a second Cloudflare Worker, included in [`worker/`](worker/).
+The deviations view (opened from the `!` badge next to a line) uses a second Cloudflare Worker, included in [`worker/`](worker/).
 For each line it reads the GTT line page and GTT's internal deviation service and returns:
 
 * the full text of the line's notices (dates, times and the streets of the detour)
@@ -80,10 +104,10 @@ These GTT endpoints are undocumented and may change without notice.
 ## PWA and offline
 
 * `manifest.json` makes the app installable, with a maskable icon for Android and an `apple-touch-icon` for iOS.
-* `sw.js` caches the app shell: the page is loaded network-first (falling back to the cache after 3 seconds or when offline), icons and manifest cache-first. API requests are not cached by the service worker.
+* `sw.js` caches the app shell and `stops.json`: the page is loaded network-first (falling back to the cache after 3 seconds or when offline), icons and manifest cache-first. API requests are not cached by the service worker.
 * The last arrivals and alerts are saved in `localStorage`, so on launch the app shows them immediately ("Dati delle HH:MM") while fresh data loads. Data older than 2 hours is ignored.
 
-If you change the icons or the manifest, bump the `CACHE` version in `sw.js` so installed apps pick up the new files.
+If you change the icons, the manifest or `stops.json`, bump the `CACHE` version in `sw.js` so installed apps pick up the new files.
 
 ## Customizing Stops
 

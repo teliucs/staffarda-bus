@@ -2,11 +2,12 @@
 // Le chiamate alle API (altri domini) non vengono intercettate: i dati
 // li gestisce la pagina, con la sua cache in localStorage.
 
-const CACHE = 'staffarda-bus-v2';
+const CACHE = 'staffarda-bus-v3';
 const SHELL = [
   './',
   'index.html',
   'manifest.json',
+  'stops.json',
   'logo/favicon.ico',
   'logo/icon-96.png',
   'logo/icon-192.png',
@@ -63,7 +64,7 @@ async function networkFirst(request) {
   }
 }
 
-// Icone e manifest: cambiano di rado, si servono dalla cache.
+// Icone, manifest e stops.json: cambiano di rado, si servono dalla cache.
 // Se li modifichi, incrementa la versione in CACHE.
 async function cacheFirst(request) {
   const cache = await caches.open(CACHE);

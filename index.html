@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>Staffarda Bus</title>
-<meta name="description" content="Orari live e deviazioni GTT per le mie fermate">
+<meta name="description" content="Orari live GTT per le mie fermate e per quelle vicine">
 <link rel="icon" href="logo/favicon.ico" sizes="any">
 <link rel="icon" href="logo/icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="logo/apple-touch-icon.png">
@@ -173,18 +173,6 @@
     height: 3px;
     border-radius: 2px;
     background: var(--next);
-  }
-
-  .tab-count {
-    min-width: 20px;
-    padding: 1px 6px;
-    border-radius: var(--radius-sm);
-    background: var(--warn);
-    color: var(--on-warn);
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    font-weight: 800;
-    text-align: center;
   }
 
   .status-row {
@@ -634,6 +622,10 @@
     padding-top: 2px;
   }
 
+  .hint a {
+    color: inherit;
+  }
+
   .hint {
     margin: 16px auto 0;
     padding: 14px 16px;
@@ -721,6 +713,52 @@
     --section-title: #5cd9ff;
   }
 
+  /* Vista "Vicino a me": stesse card, in verde */
+  .near {
+    --section-rgb: 61,220,151;
+  }
+
+  .near-btn {
+    width: 100%;
+    margin-bottom: 12px;
+    padding: 14px 16px;
+    border: 1px solid rgb(61,220,151);
+    border-radius: var(--radius);
+    background: rgba(61,220,151,0.12);
+    color: var(--text);
+    font-family: var(--font-display);
+    font-size: 1.05rem;
+    font-weight: 700;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .near-btn:active {
+    transform: scale(0.99);
+  }
+
+  .near-btn:disabled {
+    cursor: default;
+    opacity: 0.7;
+  }
+
+  .near-empty {
+    grid-column: 1 / -1;
+  }
+
+  /* Vista deviazioni: si apre dal badge "!", con un link per tornare agli orari */
+  .dev-status-row {
+    justify-content: space-between;
+  }
+
+  .dev-back {
+    color: var(--text);
+    font-family: var(--font-display);
+    font-size: 0.95rem;
+    font-weight: 700;
+    text-decoration: none;
+  }
+
   /* Mobile compact */
   @media (max-width: 759px) {
     .stop {
@@ -800,7 +838,7 @@
 
     <nav class="tabs" aria-label="Sezioni">
       <a class="tab" href="#orari" data-view="orari">Orari</a>
-      <a class="tab" href="#deviazioni" data-view="deviazioni">Deviazioni <span class="tab-count" id="devCount" hidden></span></a>
+      <a class="tab" href="#vicino" data-view="vicino">Vicino a me</a>
     </nav>
 
     <section id="viewOrari">
@@ -813,8 +851,24 @@
       <div class="hint">Nel dubbio non andare mai al Poli.</div>
     </section>
 
-    <section id="viewDeviazioni" hidden>
+    <section id="viewVicino" hidden>
       <div class="status-row">
+        <span id="nearStatus"></span>
+      </div>
+
+      <button class="near-btn" id="nearBtn" type="button">📍 Trova fermate vicine</button>
+
+      <div id="nearList" class="grid near"></div>
+
+      <div class="hint">
+        Posizioni delle fermate: <a href="https://www.gtt.to.it" target="_blank" rel="noopener">GTT S.p.A. – Gruppo Torinese Trasporti</a>
+      </div>
+    </section>
+
+    <!-- Si apre dal badge "!" accanto a una linea -->
+    <section id="viewDeviazioni" hidden>
+      <div class="status-row dev-status-row">
+        <a class="dev-back" href="#orari">‹ Orari</a>
         <span id="devStatus"></span>
       </div>
 
@@ -846,6 +900,10 @@
     const DATA_CACHE_KEY = 'staffarda-bus:last-data';
     // Oltre questa età i dati salvati non servono più: i bus sono già passati
     const DATA_CACHE_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+    // Vicino a me: fermate entro questa distanza in linea d'aria, al massimo NEAR_MAX
+    const NEAR_RADIUS_M = 600;
+    const NEAR_MAX = 8;
+    const STOPS_URL = 'stops.json';
 
     // Una fermata può avere un solo `code` + `show`, oppure più `sources`
     // (fermata "logica" composta da più paline)
@@ -915,7 +973,10 @@
     const viewDeviazioni = document.getElementById('viewDeviazioni');
     const devList = document.getElementById('devList');
     const devStatus = document.getElementById('devStatus');
-    const devCount = document.getElementById('devCount');
+    const viewVicino = document.getElementById('viewVicino');
+    const nearBtn = document.getElementById('nearBtn');
+    const nearList = document.getElementById('nearList');
+    const nearStatus = document.getElementById('nearStatus');
 
     // stop -> { status: 'loading' | 'ready' | 'error', rows: [{ line, times: [{ ts, realtime }] }] }
     const stopState = new Map();
@@ -927,9 +988,12 @@
     let deviationsLoadedAt = 0;
     let deviationsLoading = null;
     let deviationMaps = [];
-    let deviationResults = null;
     let leafletPromise = null;
     let dataSavedAt = null;
+    let nearStops = []; // fermate trovate da "Vicino a me", stessa forma di allStops
+    let nearLoadedAt = 0;
+    let nearSearching = false;
+    let stopsDataPromise = null;
 
     function el(tag, className, text) {
       const node = document.createElement(tag);
@@ -1081,8 +1145,10 @@
       let ok = true;
       try {
         const results = await Promise.all(stop.sources.map(async src => {
-          const wanted = src.show.map(normalizeLine);
           const arrivals = await fetchArrivals(src.code, worker);
+          // Senza `show` (fermate vicine) si mostrano tutte le linee
+          if (!src.show) return arrivals;
+          const wanted = src.show.map(normalizeLine);
           return arrivals.filter(item => wanted.includes(normalizeLine(item.line)));
         }));
         stopState.set(stop, { status: 'ready', rows: results.flat() });
@@ -1161,7 +1227,7 @@
     function renderAll() {
       const now = Date.now();
       allStops.forEach(stop => renderLive(stop, now));
-      updateDeviationCount();
+      nearStops.forEach(stop => renderLive(stop, now));
     }
 
     function buildCard(stop) {
@@ -1249,7 +1315,6 @@
         if (rows) stopState.set(stop, { status: 'ready', rows });
       }
       lineAlerts = data.alerts || {};
-      updateDeviationCount();
       dataSavedAt = data.savedAt;
       lastUpdate.textContent = `Dati delle ${formatClock(dataSavedAt)} · aggiornamento...`;
     }
@@ -1291,15 +1356,6 @@
       return data.deviations.length > 0 || data.alerts.some(alert => /deviat/i.test(alert.title));
     }
 
-    // Prima di aprire la vista si usano gli avvisi delle paline; dopo, gli stessi dati delle card
-    function updateDeviationCount() {
-      const count = deviationResults
-        ? deviationResults.filter(line => line.data && isDeviatedLine(line.data)).length
-        : allLines.filter(line => lineAlerts[line.key]?.length).length;
-      devCount.hidden = !count;
-      devCount.textContent = count;
-    }
-
     function loadLeaflet() {
       if (!leafletPromise) {
         leafletPromise = new Promise((resolve, reject) => {
@@ -1336,10 +1392,6 @@
             }
           }));
           deviationsLoadedAt = Date.now();
-          if (results.some(line => line.data)) {
-            deviationResults = results;
-            updateDeviationCount();
-          }
           await renderDeviations(results);
         })().finally(() => {
           deviationsLoading = null;
@@ -1555,23 +1607,173 @@
       focusDeviation(lineKey);
     }
 
-    function currentView() {
-      return location.hash.startsWith('#deviazioni') ? 'deviazioni' : 'orari';
+    // --- Vista "Vicino a me" ------------------------------------------------
+
+    // Elenco delle fermate GTT con coordinate (stops.json, dal GTFS di GTT):
+    // si scarica solo la prima volta che serve
+    function loadStopsData() {
+      if (!stopsDataPromise) {
+        stopsDataPromise = fetchJson(STOPS_URL, 15 * 1000).catch(e => {
+          stopsDataPromise = null;
+          throw e;
+        });
+      }
+      return stopsDataPromise;
     }
 
-    // #orari, #deviazioni oppure #deviazioni-15 (apre e scorre fino alla linea)
+    function getPosition() {
+      return new Promise((resolve, reject) => {
+        if (!('geolocation' in navigator)) return reject(new Error('unsupported'));
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          timeout: 15 * 1000,
+          maximumAge: 30 * 1000,
+        });
+      });
+    }
+
+    // Distanza in metri tra due punti (formula dell'emisenoverso)
+    function distanceM(lat1, lon1, lat2, lon2) {
+      const rad = Math.PI / 180;
+      const dLat = (lat2 - lat1) * rad;
+      const dLon = (lon2 - lon1) * rad;
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) ** 2;
+      return 2 * 6371000 * Math.asin(Math.sqrt(a));
+    }
+
+    // Le strade non sono in linea d'aria: +25% di percorso, a circa 80 m al minuto
+    function walkLabel(meters) {
+      const minutes = Math.max(1, Math.round(meters * 1.25 / 80));
+      return `${Math.round(meters / 10) * 10} m · ${minutes} min a piedi`;
+    }
+
+    function positionError(e) {
+      if (e?.message === 'unsupported') return 'Questo browser non può usare la posizione.';
+      if (e?.code === 1) return 'Permesso per la posizione negato: attivalo nelle impostazioni del browser per questo sito.';
+      if (e?.code === 3) return 'Posizione non trovata in tempo. Riprova, magari all\'aperto.';
+      return 'Posizione non disponibile. Controlla che la localizzazione sia attiva e riprova.';
+    }
+
+    function buildNearCard(stop) {
+      const card = el('article', 'stop');
+      const head = el('div', 'stop-head');
+      const main = el('div', 'stop-main');
+      main.append(el('h2', 'stop-name', stop.name));
+      main.append(el('span', 'stop-code', `Fermata ${stop.sources[0].code} · ${walkLabel(stop.distance)}`));
+
+      const gttLink = externalLink('gtt-link', stopUrl(stop.sources[0].code), 'GTT ↗');
+      gttLink.setAttribute('aria-label', `${stop.name} sul sito GTT`);
+      head.append(main, gttLink);
+
+      const live = el('div');
+      liveEls.set(stop, live);
+      renderLive(stop, Date.now());
+
+      card.append(head, live);
+      return card;
+    }
+
+    function setNearMessage(text, kind = 'empty') {
+      const box = el('div', `stop-live ${kind} near-empty`, text);
+      nearList.replaceChildren(box);
+    }
+
+    async function refreshNear() {
+      if (!nearStops.length) return;
+      nearLoadedAt = Date.now();
+      const worker = createWorkerClient();
+      const results = await Promise.all(nearStops.map(stop => loadStop(stop, worker)));
+      const failed = results.filter(ok => !ok).length;
+      nearStatus.textContent = failed === nearStops.length
+        ? 'Orari non disponibili'
+        : `Aggiornato alle ${formatClock(Date.now())}`;
+    }
+
+    async function findNearby() {
+      if (nearSearching) return;
+      nearSearching = true;
+      nearBtn.disabled = true;
+      nearBtn.textContent = '📍 Cerco la tua posizione...';
+      nearStatus.textContent = '';
+      try {
+        let position, stopsData;
+        try {
+          [position, stopsData] = await Promise.all([
+            getPosition().catch(e => { throw { kind: 'position', e }; }),
+            loadStopsData().catch(e => { throw { kind: 'stops', e }; }),
+          ]);
+        } catch (err) {
+          setNearMessage(err.kind === 'position'
+            ? positionError(err.e)
+            : 'Elenco delle fermate non disponibile. Controlla la connessione e riprova.', 'error');
+          return;
+        }
+
+        const { latitude, longitude } = position.coords;
+        const found = stopsData
+          .map(([code, name, lat, lon]) => ({ code, name, distance: distanceM(latitude, longitude, lat, lon) }))
+          .filter(stop => stop.distance <= NEAR_RADIUS_M)
+          .sort((a, b) => a.distance - b.distance)
+          .slice(0, NEAR_MAX);
+
+        nearStops.forEach(stop => {
+          liveEls.delete(stop);
+          stopState.delete(stop);
+        });
+        nearStops = found.map(stop => ({
+          name: stop.name,
+          distance: stop.distance,
+          sources: [{ code: stop.code, show: null }],
+        }));
+
+        if (!nearStops.length) {
+          setNearMessage(`Nessuna fermata GTT entro ${NEAR_RADIUS_M} m da qui.`);
+          return;
+        }
+        nearList.replaceChildren(...nearStops.map(buildNearCard));
+        await refreshNear();
+      } finally {
+        nearSearching = false;
+        nearBtn.disabled = false;
+        nearBtn.textContent = nearStops.length ? '📍 Cerca di nuovo' : '📍 Trova fermate vicine';
+      }
+    }
+
+    nearBtn.addEventListener('click', findNearby);
+
+    // --- Navigazione tra le viste ---------------------------------------------
+
+    function currentView() {
+      if (location.hash.startsWith('#deviazioni')) return 'deviazioni';
+      if (location.hash === '#vicino') return 'vicino';
+      return 'orari';
+    }
+
+    // #orari, #vicino, #deviazioni oppure #deviazioni-15 (apre e scorre fino alla linea).
+    // Le deviazioni non hanno una scheda: si aprono dal badge "!" degli orari.
     function showView() {
       const view = currentView();
       viewOrari.hidden = view !== 'orari';
+      viewVicino.hidden = view !== 'vicino';
       viewDeviazioni.hidden = view !== 'deviazioni';
+      const activeTab = view === 'deviazioni' ? 'orari' : view;
       document.querySelectorAll('.tab').forEach(tab => {
-        if (tab.dataset.view === view) tab.setAttribute('aria-current', 'page');
+        if (tab.dataset.view === activeTab) tab.setAttribute('aria-current', 'page');
         else tab.removeAttribute('aria-current');
       });
       if (view === 'deviazioni') {
         window.scrollTo(0, 0);
         openDeviations(location.hash.slice('#deviazioni-'.length) || null);
       }
+      if (view === 'vicino' && !nearStops.length) autoFindNearby();
+    }
+
+    // Se il permesso per la posizione è già stato dato, la ricerca parte da sola
+    async function autoFindNearby() {
+      try {
+        const status = await navigator.permissions?.query({ name: 'geolocation' });
+        if (status?.state === 'granted') findNearby();
+      } catch (e) {}
     }
 
     // Nasconde in locale i passaggi già avvenuti e ricarica i dati
@@ -1580,14 +1782,21 @@
       renderAll();
       if (document.visibilityState !== 'visible') return;
       if (Date.now() - lastRefresh >= AUTO_REFRESH_MS) refresh();
-      // Anche fuori dalla vista Deviazioni: il contatore della scheda usa questi dati
-      if (Date.now() - deviationsLoadedAt > DEVIATIONS_MAX_AGE_MS) loadDeviations();
+      const view = currentView();
+      if (view === 'vicino' && nearStops.length && Date.now() - nearLoadedAt >= AUTO_REFRESH_MS) refreshNear();
+      if (view === 'deviazioni' && Date.now() - deviationsLoadedAt > DEVIATIONS_MAX_AGE_MS) loadDeviations();
     }
 
     refreshBtn.addEventListener('click', () => {
-      if (currentView() === 'deviazioni') {
+      const view = currentView();
+      if (view === 'deviazioni') {
         showToast('Aggiorno le deviazioni');
         loadDeviations();
+        return;
+      }
+      if (view === 'vicino') {
+        showToast('Cerco le fermate vicine');
+        findNearby();
         return;
       }
       showToast('Aggiorno gli orari');
@@ -1604,7 +1813,6 @@
     buildSections();
     showView();
     refresh();
-    if (currentView() !== 'deviazioni') loadDeviations();
     setInterval(tick, TICK_MS);
 
     if ('serviceWorker' in navigator) {
