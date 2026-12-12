@@ -29,5 +29,31 @@
       "type": "image/png",
       "purpose": "maskable"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "Mappa delle fermate",
+      "short_name": "Mappa",
+      "url": "./#mappa",
+      "icons": [
+        {
+          "src": "logo/icon-96.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "I miei orari",
+      "short_name": "Orari",
+      "url": "./#orari",
+      "icons": [
+        {
+          "src": "logo/icon-96.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    }
   ]
 }

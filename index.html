@@ -737,7 +737,7 @@
   }
 
   /* Crediti della mappa (obbligatori per CARTO e OpenStreetMap): piccoli e discreti */
-  .stops-map .leaflet-control-attribution {
+  .stops-map.leaflet-container .leaflet-control-attribution {
     margin: 0;
     padding: 1px 6px;
     border-radius: 0 6px 0 0;
@@ -747,7 +747,7 @@
     line-height: 1.5;
   }
 
-  .stops-map .leaflet-control-attribution a {
+  .stops-map.leaflet-container .leaflet-control-attribution a {
     color: inherit;
   }
 
@@ -784,6 +784,86 @@
 
   .map-locate:disabled {
     opacity: 0.6;
+  }
+
+  /* Ricerca fermate sopra la mappa, con i risultati in un elenco a tendina */
+  .map-search {
+    position: relative;
+    margin-bottom: 10px;
+  }
+
+  .map-search-input {
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 1rem;
+  }
+
+  .map-search-input::placeholder {
+    color: var(--muted);
+  }
+
+  .map-search-input:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .search-results {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 1000;
+    max-height: 50vh;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  }
+
+  .search-result {
+    display: block;
+    width: 100%;
+    padding: 10px 14px;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .search-result:last-child {
+    border-bottom: 0;
+  }
+
+  .search-result:hover,
+  .search-result:focus-visible {
+    background: var(--surface-hover);
+    outline: none;
+  }
+
+  .search-result-name {
+    font-weight: 700;
+  }
+
+  .search-result-meta {
+    display: block;
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 0.82rem;
+  }
+
+  .search-empty {
+    padding: 12px 14px;
+    color: var(--muted);
+    font-size: 0.9rem;
   }
 
   /* Card della fermata scelta: stessa grafica delle altre, in verde */
@@ -905,6 +985,12 @@
         <span id="mapStatus"></span>
       </div>
 
+      <div class="map-search">
+        <input id="stopSearch" class="map-search-input" type="search" placeholder="Cerca fermata: numero, nome o via"
+               autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Cerca fermata">
+        <div id="searchResults" class="search-results" role="listbox" hidden></div>
+      </div>
+
       <div class="stops-map-wrap">
         <div id="stopsMap" class="stops-map"></div>
         <button class="map-locate" id="locateBtn" type="button" aria-label="Centra sulla mia posizione">📍</button>
@@ -913,7 +999,7 @@
       <div id="mapStop" class="grid map-stop"></div>
 
       <div class="hint">
-        Tocca una fermata per vedere i prossimi passaggi.<br>
+        Tocca una fermata per vedere i prossimi passaggi. Le tue fermate hanno il colore della loro sezione.<br>
         Fermate: <a href="https://www.gtt.to.it" target="_blank" rel="noopener">GTT S.p.A. – Gruppo Torinese Trasporti</a>
       </div>
     </section>
@@ -1025,6 +1111,21 @@
       })),
     }));
     const allStops = sections.flatMap(section => section.stops);
+
+    // Le mie paline, per riconoscerle sulla mappa: codice -> { color, names }
+    const SECTION_RGB = { andata: '143,150,255', ritorno: '255,106,213', misc: '57,208,255' };
+    const myStopCodes = new Map();
+    for (const section of sections) {
+      for (const stop of section.stops) {
+        for (const src of stop.sources) {
+          if (!myStopCodes.has(src.code)) {
+            myStopCodes.set(src.code, { color: `rgb(${SECTION_RGB[section.id] || '143,150,255'})`, names: [] });
+          }
+          const mine = myStopCodes.get(src.code);
+          if (!mine.names.includes(stop.name)) mine.names.push(stop.name);
+        }
+      }
+    }
     const allCodes = [...new Set(allStops.flatMap(stop => stop.sources.map(src => src.code)))];
 
     const sectionsEl = document.getElementById('sections');
@@ -1036,6 +1137,8 @@
     const devList = document.getElementById('devList');
     const devStatus = document.getElementById('devStatus');
     const viewMappa = document.getElementById('viewMappa');
+    const stopSearch = document.getElementById('stopSearch');
+    const searchResults = document.getElementById('searchResults');
     const mapStatus = document.getElementById('mapStatus');
     const mapStopEl = document.getElementById('mapStop');
     const locateBtn = document.getElementById('locateBtn');
@@ -1736,17 +1839,21 @@
         return;
       }
       const bounds = stopsMap.getBounds().pad(0.2);
-      for (const [code, name, address, lat, lon] of data) {
-        if (!bounds.contains([lat, lon])) continue;
+      const visible = data.filter(([, , , lat, lon]) => bounds.contains([lat, lon]));
+      // Le mie fermate e quella scelta per ultime, così stanno sopra le altre
+      const rank = code => (selectedStop?.sources[0].code === code ? 2 : myStopCodes.has(code) ? 1 : 0);
+      visible.sort((a, b) => rank(a[0]) - rank(b[0]));
+      for (const [code, name, address, lat, lon] of visible) {
         const selected = selectedStop?.sources[0].code === code;
+        const mine = myStopCodes.get(code);
         L.circleMarker([lat, lon], {
-          radius: selected ? 11 : 8,
+          radius: selected ? 11 : mine ? 9 : 8,
           color: selected ? '#ffffff' : '#0a0b1e',
           weight: selected ? 3 : 2,
-          fillColor: selected ? '#ffe14d' : STOP_COLOR,
+          fillColor: selected ? '#ffe14d' : mine ? mine.color : STOP_COLOR,
           fillOpacity: 1,
         })
-          .bindTooltip(`${name} · ${code}`, { direction: 'top', offset: [0, -8] })
+          .bindTooltip(`${name} · ${code}${mine ? ` · ${mine.names.join(', ')}` : ''}`, { direction: 'top', offset: [0, -8] })
           .on('click', () => selectMapStop(code, name, address, lat, lon))
           .addTo(mapStopsLayer);
       }
@@ -1762,6 +1869,8 @@
       main.append(el('span', 'stop-code', `Fermata ${stop.sources[0].code}${address}`));
       const youPos = youMarker?.getLatLng();
       if (youPos) main.append(el('span', 'stop-code', walkLabel(distanceM(youPos.lat, youPos.lng, stop.lat, stop.lon))));
+      const mine = myStopCodes.get(stop.sources[0].code);
+      if (mine) main.append(el('span', 'stop-code', `Nei tuoi orari: ${mine.names.join(', ')}`));
 
       const gttLink = externalLink('gtt-link', stopUrl(stop.sources[0].code), 'GTT ↗');
       gttLink.setAttribute('aria-label', `${stop.name} sul sito GTT`);
@@ -1801,6 +1910,7 @@
     async function locateMe() {
       locateBtn.disabled = true;
       mapStatus.textContent = 'Cerco la tua posizione...';
+      const selectedAtStart = selectedStop;
       try {
         const { latitude, longitude, accuracy } = (await getPosition()).coords;
         const L = window.L;
@@ -1811,7 +1921,8 @@
         } else {
           youMarker.setLatLng([latitude, longitude]);
         }
-        stopsMap.setView([latitude, longitude], Math.max(stopsMap.getZoom(), 17));
+        // Se nel frattempo è stata scelta una fermata (es. dalla ricerca) non si sposta la mappa
+        if (selectedStop === selectedAtStart) stopsMap.setView([latitude, longitude], Math.max(stopsMap.getZoom(), 17));
         mapStatus.textContent = accuracy > 150 ? 'Posizione approssimativa' : '';
       } catch (e) {
         mapStatus.textContent = positionError(e);
@@ -1861,6 +1972,110 @@
       drawMapStops();
       locateMe();
     }
+
+    // --- Ricerca fermate --------------------------------------------------------
+
+    const SEARCH_MAX = 8;
+    const STREET_ABBR = { via: 'v', viale: 'v', corso: 'c', piazza: 'p', piazzale: 'p', largo: 'l', strada: 'str', lungo: 'l' };
+    let searchIndex = null; // [{ stop, text }] con testo senza accenti, minuscolo
+
+    function normalizeText(value) {
+      return String(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    }
+
+    async function getSearchIndex() {
+      if (!searchIndex) {
+        const data = await loadStopsData();
+        searchIndex = data.map(stop => ({ stop, text: normalizeText(`${stop[1]} ${stop[2]}`) }));
+      }
+      return searchIndex;
+    }
+
+    // Numero: paline che iniziano con quelle cifre. Testo: tutte le parole nel nome o nell'indirizzo.
+    // A parità, prima le più vicine al centro della mappa.
+    function searchStops(index, query) {
+      const center = stopsMap ? stopsMap.getCenter() : { lat: MAP_START.center[0], lng: MAP_START.center[1] };
+      const near = stop => distanceM(center.lat, center.lng, stop[3], stop[4]);
+      const q = query.trim();
+      if (/^\d+$/.test(q)) {
+        return index.filter(item => item.stop[0].startsWith(q))
+          .sort((a, b) => (a.stop[0] !== q) - (b.stop[0] !== q) || a.stop[0].length - b.stop[0].length || near(a.stop) - near(b.stop))
+          .slice(0, SEARCH_MAX).map(item => item.stop);
+      }
+      // GTT abbrevia i tipi di strada ("V. Roma", "C. Francia", "P. Castello"): "via roma" deve trovarli
+      const words = normalizeText(q).split(' ').filter(Boolean);
+      if (!words.length) return [];
+      // "via" trova sia "via" sia la parola a sé "v"; le altre parole basta che siano contenute
+      const matches = (text, word) => text.includes(word) || (STREET_ABBR[word] && ` ${text} `.includes(` ${STREET_ABBR[word]} `));
+      return index.filter(item => words.every(word => matches(item.text, word)))
+        .map(item => ({ stop: item.stop, starts: item.text.startsWith(words[0]), dist: near(item.stop) }))
+        .sort((a, b) => (b.starts - a.starts) || a.dist - b.dist)
+        .slice(0, SEARCH_MAX).map(item => item.stop);
+    }
+
+    function hideSearchResults() {
+      searchResults.hidden = true;
+      searchResults.replaceChildren();
+    }
+
+    function pickSearchResult([code, name, address, lat, lon]) {
+      hideSearchResults();
+      stopSearch.value = '';
+      stopSearch.blur();
+      if (stopsMap) stopsMap.setView([lat, lon], Math.max(stopsMap.getZoom(), 17));
+      selectMapStop(code, name, address, lat, lon);
+    }
+
+    async function updateSearch() {
+      const query = stopSearch.value;
+      if (!query.trim()) return hideSearchResults();
+      let index;
+      try {
+        index = await getSearchIndex();
+      } catch (e) {
+        searchResults.replaceChildren(el('div', 'search-empty', 'Elenco fermate non disponibile'));
+        searchResults.hidden = false;
+        return;
+      }
+      if (stopSearch.value !== query) return; // nel frattempo l'utente ha scritto altro
+      const found = searchStops(index, query);
+      if (!found.length) {
+        searchResults.replaceChildren(el('div', 'search-empty', 'Nessuna fermata trovata'));
+      } else {
+        searchResults.replaceChildren(...found.map(stop => {
+          const [code, name, address] = stop;
+          const item = el('button', 'search-result');
+          item.type = 'button';
+          item.setAttribute('role', 'option');
+          item.append(el('span', 'search-result-name', name));
+          const mine = myStopCodes.get(code);
+          const meta = [`Fermata ${code}`, address, mine && `Nei tuoi: ${mine.names.join(', ')}`].filter(Boolean).join(' · ');
+          item.append(el('span', 'search-result-meta', meta));
+          item.addEventListener('click', () => pickSearchResult(stop));
+          return item;
+        }));
+      }
+      searchResults.hidden = false;
+    }
+
+    stopSearch.addEventListener('input', updateSearch);
+    stopSearch.addEventListener('focus', () => {
+      getSearchIndex().catch(() => {});
+      if (stopSearch.value.trim()) updateSearch();
+    });
+    stopSearch.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        hideSearchResults();
+        stopSearch.blur();
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        searchResults.querySelector('.search-result')?.click();
+      }
+    });
+    document.addEventListener('click', event => {
+      if (!event.target.closest('.map-search')) hideSearchResults();
+    });
 
     locateBtn.addEventListener('click', () => {
       if (stopsMap) locateMe();
